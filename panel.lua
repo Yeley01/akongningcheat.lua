@@ -153,6 +153,7 @@ local BANK = {
     {"how many days are in a week?", "7"},
     {"What is the minimum number of EMS personnel required for a small store robbery?", "1"},
     {"What is the penalty for a second Moderate Offense?", "750 Community Service"},
+    {"Choose the correct article: 'I ate ___ apple.'", "an"},
 }
 
 local function norm(s) return tostring(s or ""):lower():gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","") end
