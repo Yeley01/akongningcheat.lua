@@ -1,10 +1,10 @@
 --[[ ============================================================
-     DOMINION PANEL  —  IMGUI-style build   v2.3
+     DOMINION PANEL  —  IMGUI-style build   v2.5
      Tab 1: EXAM (auto + manual, 104 ka Q&A sa bank)
-     Tab 2: TOOLS (ESP, freecam, invis, ilalom, hitbox, noclip, steal)
-     K = tago / buhay sa panel   B = hitbox   V = invis
-     Q = ilalom   N = noclip     F = kuha sa storage   G = ayo lawas
-     FIX: local-limit (200) — GUI naa na sa G table
+     Tab 2: TOOLS (ESP, freecam, invis, ilalom, aim, noclip, steal)
+     K = tago / buhay sa panel   F = aimbot + bighead (MOUSE2 = lock)
+     T = kuha sa storage   V = invis   Q = ilalom   N = noclip
+     G = ayo lawas   M = mapa   J = admin detect
 ============================================================= ]]
 
 local Players    = game:GetService("Players")
@@ -265,9 +265,12 @@ local savedQual = nil
 local hooked = false
 local origChange = nil
 
-local hitbox = false
-local hbSize = 15
-local hbSaved = {}
+-- AIMBOT + BIGHEAD
+local aimOn = false
+local aiming = false
+local aimFov = cfgNum("aimfov", 150)
+local aimHead = cfgNum("aimhead", 15)
+local aimOrig = {}
 
 local admOn = cfgBool("adm", false)
 local admNames = {}
@@ -299,6 +302,8 @@ local function saveCfg()
         "depth=" .. math.floor(voiceDepth),
         "range=" .. math.floor(range),
         "chams=" .. math.floor(maxShow),
+        "aimfov=" .. math.floor(aimFov),
+        "aimhead=" .. math.floor(aimHead),
         "silent=" .. (silent and "1" or "0"),
         "audible=" .. (audible and "1" or "0"),
         "allrange=" .. (allRange and "1" or "0"),
@@ -685,7 +690,7 @@ function buildPanel()
 
     local fver = Instance.new("TextLabel")
     fver.Size = UDim2.fromOffset(60, 22); fver.Position = UDim2.new(1, -72, 0, 0)
-    fver.BackgroundTransparency = 1; fver.Text = "v2.3"
+    fver.BackgroundTransparency = 1; fver.Text = "v2.5"
     fver.TextColor3 = C_RED; fver.Font = SANS_B; fver.TextSize = 8
     fver.TextXAlignment = Enum.TextXAlignment.Right; fver.Parent = footer
 
@@ -828,6 +833,16 @@ function buildPanel()
     espCard.hint("Chams: 30 lang ang tugotan sa engine. Ang tanan makita sa marker + gilay-on.")
     espCard.close()
 
+    local aimCard = uiCard("AIMBOT + BIG HEAD", true)
+    G.aimHeadCard = aimCard.head
+    G.aimBtn = aimCard.switch("Armado  [F]  (MOUSE2 = lock)", aimOn, function() toggleAim() end)
+    G.aimHeadCard.check.MouseButton1Click:Connect(function() toggleAim() end)
+    aimCard.slider("Big head gidak-on", 4, 40, aimHead, function(v) aimHead = v; saveCfg() end)
+    aimCard.slider("Lock FOV (px sa screen)", 30, 600, aimFov, function(v) aimFov = v; saveCfg() end)
+    G.aimStat = aimCard.line("aim: OFF  bighead: OFF")
+    aimCard.hint("F = arm/disarm. Kung ON, big head sa tanan nga buhi. Tuploka ang MOUSE2 aron mo-lock sa ulo nga duol sa cursor.")
+    aimCard.close()
+
     local admCard = uiCard("ADMIN DETECT", true)
     G.admHead = admCard.head
     G.admBtn = admCard.switch("Enabled", admOn, function() toggleAdm() end)
@@ -869,7 +884,6 @@ function buildPanel()
     camCard.close()
 
     local detCard = uiCard("DETECT / AUDIO")
-    G.hitBtn = detCard.switch("Hitbox expander (ulo sa uban)  [B]", hitbox, function() setHitbox(not hitbox) end)
     G.audBtn = detCard.switch("Tingog max", audible, function()
         audible = not audible
         uiSetToggle(G.audBtn, "", audible)
@@ -897,10 +911,10 @@ function buildPanel()
     detCard.close()
 
     local stealCard = uiCard("AUTO STEAL")
-    G.stealBtn = stealCard.switch("Auto kuha sa storage  [F]", false, function() setSteal(not stealAuto) end)
+    G.stealBtn = stealCard.switch("Auto kuha sa storage  [T]", false, function() setSteal(not stealAuto) end)
     stealCard.button("KUHA TANAN KARON", function() loot() end, c(146, 30, 42), C_TXT)
     G.stealLbl = stealCard.line("kuha: 0", c(160, 200, 160))
-    stealCard.hint("Duol sa patay, ablihi ang storage (Proceed), unya pindot F o i-ON ang AUTO.")
+    stealCard.hint("Duol sa patay, ablihi ang storage (Proceed), unya pindot T o i-ON ang AUTO.")
     stealCard.close()
 
     G.noteHold.Position = UDim2.fromOffset(10, cardY)
@@ -1158,7 +1172,7 @@ end
 
 function setSteal(state)
     stealAuto = state
-    if G.stealBtn then uiSetToggle(G.stealBtn, "Auto kuha sa storage  [F]", state) end
+    if G.stealBtn then uiSetToggle(G.stealBtn, "Auto kuha sa storage  [T]", state) end
     if state then loot() end
 end
 
@@ -1475,55 +1489,8 @@ function fixBody()
         end
     end
 
-    table.clear(hbSaved)
     unfreeze()
     uiNote("gi-ayo ang lawas. kung burot pa, pindota ang G usab o respawn.", c(160, 220, 170))
-end
-
-function setHitbox(state)
-    hitbox = state
-    uiSetToggle(G.hitBtn, "Hitbox", state)
-    if not state then
-        for _, e in pairs(hbSaved) do
-            if e.part and e.part.Parent then
-                pcall(function()
-                    e.part.Size = e.size
-                    e.part.Transparency = e.tr
-                    e.part.CanCollide = e.col
-                    e.part.Massless = e.mass
-                end)
-            end
-        end
-        table.clear(hbSaved)
-    end
-end
-
-function hbLoop()
-    while true do
-        task.wait(0.2)
-        if hitbox then
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LP then
-                    local ch = p.Character
-                    local head = ch and ch:FindFirstChild("Head")
-                    if head and head:IsA("BasePart") then
-                        if not hbSaved[p] or hbSaved[p].part ~= head then
-                            hbSaved[p] = {
-                                part = head, size = head.Size, tr = head.Transparency,
-                                col = head.CanCollide, mass = head.Massless,
-                            }
-                        end
-                        pcall(function()
-                            head.Size = Vector3.new(hbSize, hbSize, hbSize)
-                            head.Transparency = 1
-                            head.CanCollide = false
-                            head.Massless = true
-                        end)
-                    end
-                end
-            end
-        end
-    end
 end
 
 function muteSteps(state)
@@ -1547,6 +1514,82 @@ function muteSteps(state)
         table.clear(muted)
     end
 end
+
+-- ================= AIMBOT V2 + BIGHEAD =================
+function aimStore(head)
+    if aimOrig[head] then return end
+    aimOrig[head] = { size = head.Size, tr = head.Transparency, col = head.CanCollide, mass = head.Massless }
+end
+
+function aimRestore(head)
+    local o = aimOrig[head]
+    aimOrig[head] = nil
+    if not o or not head or not head.Parent then return end
+    pcall(function()
+        head.Size = o.size
+        head.Transparency = o.tr
+        head.CanCollide = o.col
+        head.Massless = o.mass
+    end)
+end
+
+function aimRestoreAll()
+    for h in pairs(aimOrig) do aimRestore(h) end
+end
+
+function aimAnchor(ch)
+    local head = ch and ch:FindFirstChild("Head")
+    if not head then return nil end
+    local lift = (head.Size.Y * 0.5) * 0.35 + 0.36
+    if head:FindFirstChild("HairAttachment") then lift = lift + 0.4 end
+    return head.Position + Vector3.new(0, lift, 0)
+end
+
+function aimTarget()
+    local best, bestD = nil, aimFov
+    local m = UIS:GetMouseLocation()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local ch = p.Character
+            local h = ch and ch:FindFirstChildOfClass("Humanoid")
+            if h and h.Health > 0 then
+                local pt = aimAnchor(ch)
+                if pt then
+                    local sp, onscr = CAM:WorldToViewportPoint(pt)
+                    if onscr and sp.Z > 0 then
+                        local d = (Vector2.new(sp.X, sp.Y) - m).Magnitude
+                        if d < bestD then best, bestD = pt, d end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+function paintAim()
+    local t
+    if not aimOn then
+        t = "aim: OFF  bighead: OFF"
+    elseif aiming then
+        t = "aim: LOCK  bighead: ON"
+    else
+        t = "aim: ARMED  bighead: ON"
+    end
+    if G.aimBtn then uiSetToggle(G.aimBtn, "Armado  [F]  (MOUSE2 = lock)", aimOn) end
+    if G.aimHeadCard then uiSetToggle(G.aimHeadCard, "AIM", aimOn) end
+    if G.aimStat then G.aimStat.Text = t end
+end
+
+function setAim(state)
+    aimOn = state
+    aiming = false
+    if not state then aimRestoreAll() end
+    paintAim()
+    saveCfg()
+end
+
+function toggleAim() setAim(not aimOn) end
 
 function hideLoop()
     while true do
@@ -2597,6 +2640,33 @@ function tickEsp(dt)
     end
 end
 
+function tickAim()
+    if aimOn then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then
+                local ch = p.Character
+                local h = ch and ch:FindFirstChildOfClass("Humanoid")
+                local head = ch and ch:FindFirstChild("Head")
+                if head and h and h.Health > 0 then
+                    aimStore(head)
+                    pcall(function()
+                        head.Size = Vector3.new(aimHead, aimHead, aimHead)
+                        head.Transparency = 1
+                        head.CanCollide = false
+                        head.Massless = true
+                    end)
+                elseif head then
+                    aimRestore(head)
+                end
+            end
+        end
+    end
+    if aimOn and aiming then
+        local t = aimTarget()
+        if t then CAM.CFrame = CFrame.new(CAM.CFrame.Position, t) end
+    end
+end
+
 -- ================= KEYS =================
 function onKeyDown(i, g)
     if g then return end
@@ -2609,18 +2679,18 @@ function onKeyDown(i, g)
 
     if focused then return end
 
-    if i.KeyCode == Enum.KeyCode.V then
+    if i.KeyCode == Enum.KeyCode.F then
+        toggleAim()
+    elseif i.KeyCode == Enum.KeyCode.T then
+        loot()
+    elseif i.KeyCode == Enum.KeyCode.V then
         if invis then setInvis(false) else setInvis(true) end
     elseif i.KeyCode == Enum.KeyCode.Q then
         setUnder(not under)
-    elseif i.KeyCode == Enum.KeyCode.B then
-        setHitbox(not hitbox)
     elseif i.KeyCode == Enum.KeyCode.N then
         setNoclip(not noclip)
     elseif i.KeyCode == Enum.KeyCode.G then
         fixBody()
-    elseif i.KeyCode == Enum.KeyCode.F then
-        loot()
     elseif i.KeyCode == Enum.KeyCode.J then
         toggleAdm()
     elseif i.KeyCode == Enum.KeyCode.M and invis then
@@ -2640,9 +2710,11 @@ end
 
 function onCharAdded(ch)
     releaseAll()
+    aimRestoreAll()
     fading = false
     under = false
     invis = false
+    aiming = false
     hooked = false
     origChange = nil
     underSaved = {}
@@ -2673,6 +2745,7 @@ function doStart()
     if noclip then setNoclip(true) end
     if not logoOn then setLogo(false) end
     paintEsp(on)
+    paintAim()
 end
 
 -- ================= RUN =================
@@ -2680,17 +2753,31 @@ buildPanel()
 exRebuild()
 
 Update.OnClientEvent:Connect(onUpdate)
-UIS.InputBegan:Connect(onKeyDown)
-UIS.InputEnded:Connect(onKeyUp)
+UIS.InputBegan:Connect(function(i, g)
+    onKeyDown(i, g)
+    if g then return end
+    local focused = UIS.GetFocusedTextBox and UIS:GetFocusedTextBox()
+    if not focused and i.UserInputType == Enum.UserInputType.MouseButton2 then
+        aiming = aimOn
+        paintAim()
+    end
+end)
+UIS.InputEnded:Connect(function(i, g)
+    onKeyUp(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton2 then
+        aiming = false
+        paintAim()
+    end
+end)
 RUN.RenderStepped:Connect(tickTags)
 RUN.RenderStepped:Connect(tickMove)
 RUN.RenderStepped:Connect(tickEsp)
+RUN.RenderStepped:Connect(tickAim)
 LP.CharacterAdded:Connect(onCharAdded)
 
 task.spawn(poolLoop)
 task.spawn(admScan)
 task.spawn(grpScan)
-task.spawn(hbLoop)
 task.spawn(hideLoop)
 task.spawn(clrLoop)
 task.spawn(logoLoop)
@@ -2699,4 +2786,4 @@ task.spawn(examLoop)
 task.spawn(stealWatch)
 task.spawn(doStart)
 
-print("[DOMINION PANEL v2.3] andam. V=invis B=hitbox Q=ilalom N=noclip F=steal G=ayo lawas K=tago")
+print("[DOMINION PANEL v2.5] andam. F=aimbot+bighead (MOUSE2=lock) T=steal V=invis Q=ilalom N=noclip G=ayo lawas K=tago")
