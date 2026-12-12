@@ -1,10 +1,11 @@
 --[[ ============================================================
-     DOMINION PANEL  —  IMGUI-style build   v2.5
+     DOMINION PANEL  —  IMGUI-style build   v2.7
      Tab 1: EXAM (auto + manual, 104 ka Q&A sa bank)
-     Tab 2: TOOLS (ESP, freecam, invis, ilalom, aim, noclip, steal)
+     Tab 2: TOOLS (ESP, freecam, invis, ilalom, aim, noclip, loot)
      K = tago / buhay sa panel   F = aimbot + bighead (MOUSE2 = lock)
-     T = kuha sa storage   V = invis   Q = ilalom   N = noclip
+     T = auto kuha sa patay   V = invis   Q = ilalom   N = noclip
      G = ayo lawas   M = mapa   J = admin detect
+     v2.7: big head sa TARGET ra gyud kung nag-lock
 ============================================================= ]]
 
 local Players    = game:GetService("Players")
@@ -271,6 +272,7 @@ local aiming = false
 local aimFov = cfgNum("aimfov", 150)
 local aimHead = cfgNum("aimhead", 15)
 local aimOrig = {}
+local aimLockCh = nil
 
 local admOn = cfgBool("adm", false)
 local admNames = {}
@@ -281,6 +283,7 @@ local admTag = {}
 local grpCache = {}
 
 local stealAuto, stealBusy, stealTotal = false, false, 0
+local lootDist = cfgNum("lootdist", 18)
 local FN = nil
 
 local cacheQ, cacheG = nil, nil
@@ -304,6 +307,7 @@ local function saveCfg()
         "chams=" .. math.floor(maxShow),
         "aimfov=" .. math.floor(aimFov),
         "aimhead=" .. math.floor(aimHead),
+        "lootdist=" .. math.floor(lootDist),
         "silent=" .. (silent and "1" or "0"),
         "audible=" .. (audible and "1" or "0"),
         "allrange=" .. (allRange and "1" or "0"),
@@ -690,7 +694,7 @@ function buildPanel()
 
     local fver = Instance.new("TextLabel")
     fver.Size = UDim2.fromOffset(60, 22); fver.Position = UDim2.new(1, -72, 0, 0)
-    fver.BackgroundTransparency = 1; fver.Text = "v2.5"
+    fver.BackgroundTransparency = 1; fver.Text = "v2.7"
     fver.TextColor3 = C_RED; fver.Font = SANS_B; fver.TextSize = 8
     fver.TextXAlignment = Enum.TextXAlignment.Right; fver.Parent = footer
 
@@ -830,7 +834,7 @@ function buildPanel()
         uiSetToggle(G.allBtn, "", allRange)
         saveCfg()
     end)
-    espCard.hint("Chams: 30 lang ang tugotan sa engine. Ang tanan makita sa marker + gilay-on.")
+    espCard.hint("Chams: 30 lang ang tugotan sa engine. Ang tanan makita sa marker + gilay-on. Patay = (x) ug gray.")
     espCard.close()
 
     local aimCard = uiCard("AIMBOT + BIG HEAD", true)
@@ -840,7 +844,7 @@ function buildPanel()
     aimCard.slider("Big head gidak-on", 4, 40, aimHead, function(v) aimHead = v; saveCfg() end)
     aimCard.slider("Lock FOV (px sa screen)", 30, 600, aimFov, function(v) aimFov = v; saveCfg() end)
     G.aimStat = aimCard.line("aim: OFF  bighead: OFF")
-    aimCard.hint("F = arm/disarm. Kung ON, big head sa tanan nga buhi. Tuploka ang MOUSE2 aron mo-lock sa ulo nga duol sa cursor.")
+    aimCard.hint("F = arm/disarm. Wala nag-lock = buhi tanan ang burot. Nag-hold sa MOUSE2 = ang target ra ang burot ug mo-lock sa ulo duol sa cursor.")
     aimCard.close()
 
     local admCard = uiCard("ADMIN DETECT", true)
@@ -910,11 +914,12 @@ function buildPanel()
     G.hidLbl = detCard.line("tingog: -")
     detCard.close()
 
-    local stealCard = uiCard("AUTO STEAL")
-    G.stealBtn = stealCard.switch("Auto kuha sa storage  [T]", false, function() setSteal(not stealAuto) end)
-    stealCard.button("KUHA TANAN KARON", function() loot() end, c(146, 30, 42), C_TXT)
+    local stealCard = uiCard("AUTO LUOT (patay)")
+    G.stealBtn = stealCard.switch("Auto abli + kuha sa patay  [T]", false, function() setSteal(not stealAuto) end)
+    stealCard.slider("Gilay-on sa pagpangita", 6, 60, lootDist, function(v) lootDist = v; saveCfg() end)
+    stealCard.button("KUHA TANAN KARON", function() loot() end, C_RED_D, C_TXT)
     G.stealLbl = stealCard.line("kuha: 0", c(160, 200, 160))
-    stealCard.hint("Duol sa patay, ablihi ang storage (Proceed), unya pindot T o i-ON ang AUTO.")
+    stealCard.hint("Mo-pangita siyag patay duol, moabli sa inventory ug mokuha sa tanan. Wala nay /steal.")
     stealCard.close()
 
     G.noteHold.Position = UDim2.fromOffset(10, cardY)
@@ -1052,7 +1057,7 @@ function addNames(text)
     return added
 end
 
--- ================= AUTO STEAL =================
+-- ================= AUTO LUOT =================
 local SKIPNAME = {
     UIListLayout = true, UIGridLayout = true, UIPadding = true,
     UICorner = true, UIStroke = true, UIAspectRatioConstraint = true,
@@ -1124,19 +1129,82 @@ function pushItem(id)
     return (o2 and r2 == true)
 end
 
+function nearestCorpse(maxDist)
+    local ch = LP.Character
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    if not hrp then return nil end
+    local best, bd = nil, maxDist or lootDist
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local h = p.Character:FindFirstChildOfClass("Humanoid")
+            local r = p.Character:FindFirstChild("HumanoidRootPart")
+            if h and r and (h.Health <= 0 or h:GetState() == Enum.HumanoidStateType.Dead) then
+                local d = (r.Position - hrp.Position).Magnitude
+                if d < bd then best, bd = p.Character, d end
+            end
+        end
+    end
+    return best
+end
+
+function tryOpen()
+    local target = nearestCorpse(lootDist)
+    if not target then return false end
+
+    for _, d in ipairs(target:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then
+            pcall(function() fireproximityprompt(d) end)
+            return true
+        end
+    end
+
+    for _, d in ipairs(target:GetDescendants()) do
+        if d:IsA("ClickDetector") then
+            pcall(function() fireclickdetector(d) end)
+            return true
+        end
+    end
+
+    local net = RS:FindFirstChild("Network")
+    local fns = net and net:FindFirstChild("Functions")
+    if fns then
+        for _, nm in ipairs({ "OpenInventory", "Open", "OpenCorpse", "Interact", "Loot", "Steal" }) do
+            local rf = fns:FindFirstChild(nm, true)
+            if rf and rf:IsA("RemoteFunction") then
+                if pcall(function() return rf:InvokeServer(target) end) then return true end
+            end
+        end
+    end
+
+    for _, d in ipairs(RS:GetDescendants()) do
+        if d:IsA("RemoteFunction") and string.find(string.lower(d.Name), "open") then
+            if pcall(function() return d:InvokeServer(target) end) then return true end
+        end
+    end
+
+    return false
+end
+
 function loot()
     if stealBusy then return end
-    local r = rightFrame()
-    if not r then
-        if G.stealLbl then G.stealLbl.Text = "ablihi una ang storage" end
+    stealBusy = true
+
+    local guard = 0
+    while not rightFrame() and guard < 20 do
+        guard = guard + 1
+        if not tryOpen() then break end
+        task.wait(0.15)
+    end
+
+    if not rightFrame() then
+        if G.stealLbl then G.stealLbl.Text = "wala koy makita nga patay duol" end
+        stealBusy = false
         return
     end
 
-    stealBusy = true
     local fails = 0
-
     while true do
-        r = rightFrame()
+        local r = rightFrame()
         if not r then break end
         local items = slotList(r)
         if #items == 0 then break end
@@ -1172,14 +1240,14 @@ end
 
 function setSteal(state)
     stealAuto = state
-    if G.stealBtn then uiSetToggle(G.stealBtn, "Auto kuha sa storage  [T]", state) end
+    if G.stealBtn then uiSetToggle(G.stealBtn, "Auto abli + kuha sa patay  [T]", state) end
     if state then loot() end
 end
 
 function stealWatch()
     while G.ov.Parent do
         task.wait(0.15)
-        if stealAuto and not stealBusy and rightFrame() then loot() end
+        if stealAuto and not stealBusy and (rightFrame() or nearestCorpse(lootDist)) then loot() end
     end
 end
 
@@ -1515,7 +1583,21 @@ function muteSteps(state)
     end
 end
 
--- ================= AIMBOT V2 + BIGHEAD =================
+-- ================= AIMBOT V3 (target-only bighead) =================
+function aimAlive(ch)
+    if not ch or not ch.Parent then return false end
+    local h = ch:FindFirstChildOfClass("Humanoid")
+    if not h then return false end
+    if h.Health <= 0 then return false end
+    local st = h:GetState()
+    if st == Enum.HumanoidStateType.Dead
+        or st == Enum.HumanoidStateType.FallingDown
+        or st == Enum.HumanoidStateType.Ragdoll
+        or st == Enum.HumanoidStateType.Physics then return false end
+    if not ch:FindFirstChild("HumanoidRootPart") then return false end
+    return true
+end
+
 function aimStore(head)
     if aimOrig[head] then return end
     aimOrig[head] = { size = head.Size, tr = head.Transparency, col = head.CanCollide, mass = head.Massless }
@@ -1539,32 +1621,45 @@ end
 
 function aimAnchor(ch)
     local head = ch and ch:FindFirstChild("Head")
-    if not head then return nil end
-    local lift = (head.Size.Y * 0.5) * 0.35 + 0.36
+    if not head or not head.Parent then return nil end
+    local base = aimOrig[head] and aimOrig[head].size or head.Size
+    local lift = (base.Y * 0.5) * 0.35 + 0.36
     if head:FindFirstChild("HairAttachment") then lift = lift + 0.4 end
     return head.Position + Vector3.new(0, lift, 0)
 end
 
 function aimTarget()
-    local best, bestD = nil, aimFov
+    local best, bestCh, bestD = nil, nil, aimFov
     local m = UIS:GetMouseLocation()
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP and p.Character then
-            local ch = p.Character
-            local h = ch and ch:FindFirstChildOfClass("Humanoid")
-            if h and h.Health > 0 then
-                local pt = aimAnchor(ch)
-                if pt then
-                    local sp, onscr = CAM:WorldToViewportPoint(pt)
-                    if onscr and sp.Z > 0 then
-                        local d = (Vector2.new(sp.X, sp.Y) - m).Magnitude
-                        if d < bestD then best, bestD = pt, d end
-                    end
+        if p ~= LP and aimAlive(p.Character) then
+            local pt = aimAnchor(p.Character)
+            if pt then
+                local sp, onscr = CAM:WorldToViewportPoint(pt)
+                if onscr and sp.Z > 0 then
+                    local d = (Vector2.new(sp.X, sp.Y) - m).Magnitude
+                    if d < bestD then best, bestCh, bestD = pt, p.Character, d end
                 end
             end
         end
     end
-    return best
+    return best, bestCh
+end
+
+function aimBig(head, want)
+    if not head then return end
+    if want then
+        if aimOrig[head] then return end
+        aimStore(head)
+        pcall(function()
+            head.Size = Vector3.new(aimHead, aimHead, aimHead)
+            head.Transparency = 1
+            head.CanCollide = false
+            head.Massless = true
+        end)
+    elseif aimOrig[head] then
+        aimRestore(head)
+    end
 end
 
 function paintAim()
@@ -1572,9 +1667,9 @@ function paintAim()
     if not aimOn then
         t = "aim: OFF  bighead: OFF"
     elseif aiming then
-        t = "aim: LOCK  bighead: ON"
+        t = "aim: LOCK  bighead: TARGET RA"
     else
-        t = "aim: ARMED  bighead: ON"
+        t = "aim: ARMADO  bighead: TANAN BUHI"
     end
     if G.aimBtn then uiSetToggle(G.aimBtn, "Armado  [F]  (MOUSE2 = lock)", aimOn) end
     if G.aimHeadCard then uiSetToggle(G.aimHeadCard, "AIM", aimOn) end
@@ -1584,6 +1679,7 @@ end
 function setAim(state)
     aimOn = state
     aiming = false
+    aimLockCh = nil
     if not state then aimRestoreAll() end
     paintAim()
     saveCfg()
@@ -1591,6 +1687,59 @@ end
 
 function toggleAim() setAim(not aimOn) end
 
+function aimLoop()
+    while G.ov.Parent do
+        task.wait(0.04)
+        if not aimOn then
+            if next(aimOrig) then aimRestoreAll() end
+        elseif aiming then
+            -- NAG-LOCK: target ra gyud ang burot, ibalik ang uban
+            local keep = nil
+            if aimLockCh and aimAlive(aimLockCh) then
+                keep = aimLockCh:FindFirstChild("Head")
+            else
+                aimLockCh = nil
+            end
+
+            for h in pairs(aimOrig) do
+                if h ~= keep then aimRestore(h) end
+            end
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP and p.Character then
+                    local head = p.Character:FindFirstChild("Head")
+                    if head and head ~= keep and aimOrig[head] then aimRestore(head) end
+                end
+            end
+            if keep then aimBig(keep, true) end
+        else
+            -- WALA NAG-LOCK: buhi lang ang burot
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LP and p.Character then
+                    local head = p.Character:FindFirstChild("Head")
+                    if aimAlive(p.Character) then
+                        aimBig(head, true)
+                    elseif head then
+                        aimRestore(head)
+                    end
+                end
+            end
+            for h in pairs(aimOrig) do
+                if not h.Parent or not aimAlive(h.Parent) then aimRestore(h) end
+            end
+        end
+    end
+end
+
+function aimTick()
+    if not aimOn or not aiming then return end
+    local t, ch = aimTarget()
+    if t then
+        aimLockCh = ch
+        CAM.CFrame = CFrame.new(CAM.CFrame.Position, t)
+    end
+end
+
+-- ================= FREECAM / INVIS =================
 function hideLoop()
     while true do
         task.wait(0.15)
@@ -2564,7 +2713,8 @@ function tickEsp(dt)
             if ch then
                 local hrp = ch:FindFirstChild("HumanoidRootPart")
                 local h = ch:FindFirstChildOfClass("Humanoid")
-                if hrp and h and h.Health > 0 then
+                if hrp and h then
+                    local dead = not aimAlive(ch)
                     local dist = (hrp.Position - CAM.CFrame.Position).Magnitude
                     if allRange or dist <= range then
                         local sp = CAM:WorldToViewportPoint(hrp.Position + Vector3.new(0, 3.1, 0))
@@ -2576,7 +2726,7 @@ function tickEsp(dt)
                             off = (x < 0 or y < 0 or x > vx or y > vy)
                         end
                         list[#list + 1] = {
-                            p = p, char = ch, d = dist,
+                            p = p, char = ch, d = dist, dead = dead,
                             x = math.clamp(x, 8, vx - 8),
                             y = math.clamp(y, 8, vy - 8),
                             off = off,
@@ -2600,9 +2750,12 @@ function tickEsp(dt)
             end
             local hh = (hue + i * 0.07) % 1
             slot.hl.Enabled = true
-            if admOn and admTag[e.p] then
-                slot.hl.FillColor = Color3.fromRGB(255, 200, 60)
-                slot.hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+            if e.dead then
+                slot.hl.FillColor = c(120, 120, 130)
+                slot.hl.OutlineColor = c(190, 190, 200)
+            elseif admOn and admTag[e.p] then
+                slot.hl.FillColor = c(255, 200, 60)
+                slot.hl.OutlineColor = c(255, 255, 255)
             else
                 slot.hl.FillColor = Color3.fromHSV(hh, 1, 1)
                 slot.hl.OutlineColor = Color3.fromHSV((hh + 0.5) % 1, 0.75, 1)
@@ -2623,10 +2776,14 @@ function tickEsp(dt)
             local col = Color3.fromHSV(hh, 1, 1)
             local tag = admOn and admTag[e.p]
             local txt = string.format("%s  %dm", e.p.Name, math.floor(e.d))
+            if e.dead then
+                txt = "(x)  " .. txt
+                col = c(150, 150, 160)
+            end
             if e.off then txt = "^ " .. txt end
             if tag then
                 txt = "*" .. tag .. " " .. txt
-                col = Color3.fromRGB(255, 215, 0)
+                col = c(255, 215, 0)
             end
             m.box.Visible = true
             m.box.Position = UDim2.fromOffset(e.x, e.y)
@@ -2637,33 +2794,6 @@ function tickEsp(dt)
         elseif m.box.Visible then
             m.box.Visible = false
         end
-    end
-end
-
-function tickAim()
-    if aimOn then
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p ~= LP then
-                local ch = p.Character
-                local h = ch and ch:FindFirstChildOfClass("Humanoid")
-                local head = ch and ch:FindFirstChild("Head")
-                if head and h and h.Health > 0 then
-                    aimStore(head)
-                    pcall(function()
-                        head.Size = Vector3.new(aimHead, aimHead, aimHead)
-                        head.Transparency = 1
-                        head.CanCollide = false
-                        head.Massless = true
-                    end)
-                elseif head then
-                    aimRestore(head)
-                end
-            end
-        end
-    end
-    if aimOn and aiming then
-        local t = aimTarget()
-        if t then CAM.CFrame = CFrame.new(CAM.CFrame.Position, t) end
     end
 end
 
@@ -2682,7 +2812,7 @@ function onKeyDown(i, g)
     if i.KeyCode == Enum.KeyCode.F then
         toggleAim()
     elseif i.KeyCode == Enum.KeyCode.T then
-        loot()
+        if stealAuto then setSteal(false) else setSteal(true) end
     elseif i.KeyCode == Enum.KeyCode.V then
         if invis then setInvis(false) else setInvis(true) end
     elseif i.KeyCode == Enum.KeyCode.Q then
@@ -2711,10 +2841,11 @@ end
 function onCharAdded(ch)
     releaseAll()
     aimRestoreAll()
+    aimLockCh = nil
+    aiming = false
     fading = false
     under = false
     invis = false
-    aiming = false
     hooked = false
     origChange = nil
     underSaved = {}
@@ -2766,13 +2897,14 @@ UIS.InputEnded:Connect(function(i, g)
     onKeyUp(i)
     if i.UserInputType == Enum.UserInputType.MouseButton2 then
         aiming = false
+        aimLockCh = nil
         paintAim()
     end
 end)
 RUN.RenderStepped:Connect(tickTags)
 RUN.RenderStepped:Connect(tickMove)
 RUN.RenderStepped:Connect(tickEsp)
-RUN.RenderStepped:Connect(tickAim)
+RUN.RenderStepped:Connect(aimTick)
 LP.CharacterAdded:Connect(onCharAdded)
 
 task.spawn(poolLoop)
@@ -2784,6 +2916,7 @@ task.spawn(logoLoop)
 task.spawn(tagLoop)
 task.spawn(examLoop)
 task.spawn(stealWatch)
+task.spawn(aimLoop)
 task.spawn(doStart)
 
-print("[DOMINION PANEL v2.5] andam. F=aimbot+bighead (MOUSE2=lock) T=steal V=invis Q=ilalom N=noclip G=ayo lawas K=tago")
+print("[DOMINION PANEL v2.7] andam. F=aimbot+bighead (MOUSE2=lock sa target ra) T=loot sa patay V=invis Q=ilalom N=noclip G=ayo lawas K=tago")
